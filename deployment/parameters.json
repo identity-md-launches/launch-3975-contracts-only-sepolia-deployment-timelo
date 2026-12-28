@@ -1,0 +1,21 @@
+{
+  "contract": "TimeLockMerkleDropH03",
+  "source": "src/TimeLockMerkleDropH03.sol",
+  "chain": "Sepolia",
+  "chainId": 11155111,
+  "constructorArgs": [],
+  "deploymentValueWei": "0",
+  "owner": "0x293a101C65A367263141E0F354f1c6fCD190CEf3",
+  "dropHour": 3,
+  "symbol": "TLMD03",
+  "totalSupply": "0",
+  "unlockAt": 1798660800,
+  "unlockAtUtc": "2026-12-30T20:00:00Z",
+  "expiresAt": 1798747200,
+  "expiresAtUtc": "2026-12-31T20:00:00Z",
+  "merkleRoot": "0x9c378e0f6ea13323832f25efa09a44f24ff102f248d421af6697ce35d272e8f1",
+  "protocolFeeWei": "0",
+  "deploymentAddress": null,
+  "deploymentTransactionHash": null,
+  "status": "Build handoff only; the authorized launch service deploys and records the confirmed address."
+}
