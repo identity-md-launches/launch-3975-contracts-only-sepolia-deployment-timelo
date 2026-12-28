@@ -6,5 +6,5 @@
       "constructorArgs": []
     }
   ],
-  "notes": "TimeLockMerkleDropH03 (TLMD03) records one claim per index for Hour 03 of cee.wtf's Secret Santa on Sepolia. The contract fixes the Merkle root, the 24-hour claim window and the owner at compile time. Only the owner can sweep ETH at or after expiry."
+  "notes": "TimeLockMerkleDropH03 (TLMD03) records one claim per index for Hour 03 of cee.wtf's Secret Santa on Sepolia. Its constructor takes no arguments and never reads the clock. The contract fixes at compile time DROP_HOUR 3, UNLOCK_AT 1798660800, EXPIRES_AT 1798747200 (a 24-hour window), MERKLE_ROOT 0x9c378e0f6ea13323832f25efa09a44f24ff102f248d421af6697ce35d272e8f1 and the owner 0x293a101C65A367263141E0F354f1c6fCD190CEf3, which is the launch owner and not the factory. claim needs a non-empty valid proof inside the window. It is no token: totalSupply is 0, with no fees, pausing or proxy. Only the owner can sweep ETH at or after expiry."
 }
