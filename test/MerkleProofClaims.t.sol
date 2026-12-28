@@ -73,6 +73,11 @@ contract MerkleProofClaimsTest is SyntheticTreeBase, WalletGas {
         _expectInvalid(position, leaf, _resized(proof, proof.length - 1));
         _expectInvalid(position, leaf, _resized(proof, proof.length + 1));
         _expectInvalid(position, leaf, _resized(proof, 0));
+        // verifyLeaf is the bare library call and accepts the root itself; claim must not.
+        vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
+        vm.prank(alice);
+        drop.claim(position, _rootOf(leaves), new bytes32[](0));
+        _assertUnclaimed(position);
 
         // The untouched proof still works, so each rejection above was for the change made to it.
         vm.prank(alice);
@@ -113,6 +118,8 @@ contract MerkleProofClaimsTest is SyntheticTreeBase, WalletGas {
     }
 
     function test_proofsForAnotherTreeFailAgainstTheShippedRoot() public {
+        _installRoot(ROOT);
+        assertEq(address(drop).code, address(shipped).code);
         bytes32[] memory leaves = _tree(8, "foreign");
         vm.warp(UNLOCK);
         for (uint256 i; i < leaves.length; ++i) {

@@ -8,22 +8,10 @@ import { DropTestBase } from "./DropTestBase.sol";
 ///      root of a tree built here, so real multi-level proofs run through the shipped bytecode.
 ///      Nothing here claims to be a member of the organizer's dataset.
 abstract contract SyntheticTreeBase is DropTestBase {
-    /// @dev Swaps the root constant in `drop`'s code. Storage, address and all other bytes stay as deployed.
+    /// @dev Gives `drop` the untouched `shipped` code with its root constant swapped, whatever root `drop` had.
+    ///      `_installRoot(ROOT)` therefore puts the shipped code back. Storage and address stay as deployed.
     function _installRoot(bytes32 newRoot) internal {
-        bytes memory code = address(drop).code;
-        uint256 replaced;
-        for (uint256 i; i + 32 <= code.length; ++i) {
-            bytes32 word;
-            assembly ("memory-safe") {
-                word := mload(add(add(code, 32), i))
-            }
-            if (word == ROOT) {
-                assembly ("memory-safe") {
-                    mstore(add(add(code, 32), i), newRoot)
-                }
-                ++replaced;
-            }
-        }
+        (bytes memory code, uint256 replaced) = _replaceWord(address(shipped).code, ROOT, newRoot);
         require(replaced != 0, "root constant not found in runtime");
         vm.etch(address(drop), code);
         assertEq(drop.MERKLE_ROOT(), newRoot, "synthetic root not installed");

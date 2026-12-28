@@ -51,6 +51,7 @@ contract LifecycleHandler is Test {
     uint256 public lateClaims;
     uint256 public repeatedClaims;
     uint256 public badProofs;
+    uint256 public rootClaims;
     uint256 public earlySweeps;
     uint256 public strangerSweeps;
     uint256 public refusedSweeps;
@@ -135,6 +136,22 @@ contract LifecycleHandler is Test {
             ++badProofs;
         }
         _claim(_actor(callerSeed), index, _leaves[which], proof, expected);
+    }
+
+    /// @dev Anyone can read the root, and the library accepts it as a leaf with no proof. claim must not.
+    function claimWithRootAndNoProof(uint256 which, uint256 callerSeed) external {
+        uint256 index = _indices[which % _indices.length];
+        bytes4 expected = TimeLockMerkleDropH03.InvalidProof.selector;
+        if (now_ < UNLOCK) {
+            expected = TimeLockMerkleDropH03.NotYetUnlocked.selector;
+        } else if (now_ >= EXPIRY) {
+            expected = TimeLockMerkleDropH03.DropExpired.selector;
+        } else if (_entries[index].claimant != address(0)) {
+            expected = TimeLockMerkleDropH03.AlreadyClaimed.selector;
+        } else {
+            ++rootClaims;
+        }
+        _claim(_actor(callerSeed), index, drop.MERKLE_ROOT(), new bytes32[](0), expected);
     }
 
     function donate(uint256 amount, uint256 callerSeed) external {
@@ -227,13 +244,14 @@ contract DropLifecycleInvariantTest is SyntheticTreeBase {
         vm.warp(UNLOCK - 2);
         handler = new LifecycleHandler(drop, indices, leaves, proofs);
 
-        bytes4[] memory selectors = new bytes4[](6);
+        bytes4[] memory selectors = new bytes4[](7);
         selectors[0] = LifecycleHandler.advance.selector;
         selectors[1] = LifecycleHandler.claim.selector;
         selectors[2] = LifecycleHandler.claimWithBadProof.selector;
         selectors[3] = LifecycleHandler.donate.selector;
         selectors[4] = LifecycleHandler.sweep.selector;
         selectors[5] = LifecycleHandler.sweepAsStranger.selector;
+        selectors[6] = LifecycleHandler.claimWithRootAndNoProof.selector;
         targetSelector(FuzzSelector({ addr: address(handler), selectors: selectors }));
         targetContract(address(handler));
     }
@@ -285,6 +303,7 @@ contract DropLifecycleInvariantTest is SyntheticTreeBase {
         handler.sweep(0);
         handler.advance(3, 0);
         handler.claimWithBadProof(0, 1, 1, 7);
+        handler.claimWithRootAndNoProof(0, 1);
         handler.claim(0, 0);
         handler.claim(0, 1);
         handler.advance(2, 0);
@@ -301,6 +320,7 @@ contract DropLifecycleInvariantTest is SyntheticTreeBase {
         assertEq(handler.lateClaims(), 1);
         assertEq(handler.repeatedClaims(), 1);
         assertEq(handler.badProofs(), 1);
+        assertEq(handler.rootClaims(), 1);
         assertEq(handler.earlySweeps(), 1);
         assertEq(handler.strangerSweeps(), 1);
         assertEq(handler.refusedSweeps(), 1);
