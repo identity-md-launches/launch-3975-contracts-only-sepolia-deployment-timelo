@@ -1,0 +1,10 @@
+{
+  "kind": "evm_contracts",
+  "contracts": [
+    {
+      "contract": "TimeLockMerkleDropH03",
+      "constructorArgs": []
+    }
+  ],
+  "notes": "TimeLockMerkleDropH03 (TLMD03) records one claim per index for Hour 03 of cee.wtf's Secret Santa on Sepolia. The contract fixes the Merkle root, the 24-hour claim window and the owner at compile time. Only the owner can sweep ETH at or after expiry."
+}
