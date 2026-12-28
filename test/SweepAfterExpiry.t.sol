@@ -217,7 +217,7 @@ contract SweepAfterExpiryTest is DropTestBase {
         vm.prank(OWNER);
         drop.sweepAfterExpiry(payable(bob));
         assertTrue(drop.isClaimed(3));
-        _assertRecord(3, alice, ROOT, uint64(UNLOCK));
+        _assertRecord(3, alice, _leafFor(3), uint64(UNLOCK));
         assertEq(drop.totalSupply(), 0);
         assertFalse(drop.isWindowOpen());
     }

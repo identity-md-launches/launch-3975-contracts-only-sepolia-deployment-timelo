@@ -5,14 +5,14 @@ import { Test } from "forge-std/Test.sol";
 import { StdInvariant } from "forge-std/StdInvariant.sol";
 import { TimeLockMerkleDropH03 } from "../src/TimeLockMerkleDropH03.sol";
 import { DropTestBase } from "./helpers/DropTestBase.sol";
+import { SyntheticTree } from "./helpers/SyntheticTree.sol";
 
-contract DropHandler is Test {
+contract DropHandler is Test, SyntheticTree {
     TimeLockMerkleDropH03 private immutable _drop;
     address private immutable _owner;
     address payable public immutable recipient;
     uint256 private immutable _expiry;
     uint256 private immutable _unlock;
-    bytes32 private immutable _root;
 
     mapping(uint256 => bool) public expectedClaimed;
     mapping(uint256 => address) public expectedClaimant;
@@ -26,7 +26,6 @@ contract DropHandler is Test {
         _owner = drop_.owner();
         _expiry = drop_.EXPIRES_AT();
         _unlock = drop_.UNLOCK_AT();
-        _root = drop_.MERKLE_ROOT();
         recipient = recipient_;
     }
 
@@ -39,7 +38,6 @@ contract DropHandler is Test {
         // A small universe creates duplicates and dense bitmap words in random sequences.
         index %= 1024;
         if (caller == address(0)) caller = address(this);
-        bytes32[] memory proof = new bytes32[](0);
         if (block.timestamp < _unlock) {
             vm.expectRevert(TimeLockMerkleDropH03.NotYetUnlocked.selector);
         } else if (block.timestamp >= _expiry) {
@@ -53,7 +51,7 @@ contract DropHandler is Test {
             indices.push(index);
         }
         vm.prank(caller);
-        _drop.claim(index, _root, proof);
+        _drop.claim(index, _leafFor(index), _proofFor(index));
     }
 
     function donate(uint96 amount) external {
@@ -106,7 +104,9 @@ contract TimeLockMerkleDropH03InvariantTest is StdInvariant, DropTestBase {
         for (uint256 i; i < count; ++i) {
             uint256 index = handler.indices(i);
             assertTrue(drop.isClaimed(index));
-            _assertRecord(index, handler.expectedClaimant(index), ROOT, handler.expectedTimestamp(index));
+            _assertRecord(
+                index, handler.expectedClaimant(index), _leafFor(index), handler.expectedTimestamp(index)
+            );
             assertGe(handler.expectedTimestamp(index), UNLOCK);
             assertLt(handler.expectedTimestamp(index), EXPIRY);
             assertEq(drop.isClaimed(index ^ 1), handler.expectedClaimed(index ^ 1));
@@ -117,7 +117,8 @@ contract TimeLockMerkleDropH03InvariantTest is StdInvariant, DropTestBase {
         assertEq(drop.owner(), OWNER);
         assertEq(drop.totalSupply(), 0);
         assertEq(drop.DROP_HOUR(), 3);
-        assertEq(drop.MERKLE_ROOT(), ROOT);
+        assertEq(drop.MERKLE_ROOT(), _treeRoot());
+        assertEq(shipped.MERKLE_ROOT(), ROOT);
         assertEq(drop.UNLOCK_AT(), UNLOCK);
         assertEq(drop.EXPIRES_AT(), EXPIRY);
         assertEq(drop.isWindowOpen(), block.timestamp >= UNLOCK && block.timestamp < EXPIRY);

@@ -30,7 +30,7 @@ The task explicitly requests Solidity 0.8.24, so that version takes precedence o
 1. `block.timestamp < UNLOCK_AT`: `NotYetUnlocked()`.
 2. `block.timestamp >= EXPIRES_AT`: `DropExpired()`.
 3. Already-used index: `AlreadyClaimed()`.
-4. Failed OpenZeppelin `MerkleProof.verify(proof, MERKLE_ROOT, leaf)`: `InvalidProof()`.
+4. Empty `proof`, or failed OpenZeppelin `MerkleProof.verify(proof, MERKLE_ROOT, leaf)`: `InvalidProof()`.
 
 A successful call sets the index's bit, saves the caller, leaf and `uint64` timestamp, and emits `DropClaimed(uint8 indexed dropHour, uint256 indexed index, address indexed claimant, bytes32 leaf, uint64 claimedAt)`. The fixed window makes the timestamp cast lossless. The bitmap stores 256 indices per word and supports the entire `uint256` index range. Failed calls leave records and bits unchanged.
 
@@ -38,7 +38,9 @@ A successful call sets the index's bit, saves the caller, leaf and `uint64` time
 
 **The requested API verifies a caller-supplied digest verbatim. It does not derive the leaf from `index` or `msg.sender`, enforce distinct leaf values, or enforce an organizer's index assignment.** A valid proof can therefore be used at multiple unused indices, and anyone submitting it can become that index's recorded claimant. Publicly disclosed proofs can be copied or front-run. The owner cannot correct or delete a record.
 
-The specified OpenZeppelin verifier also accepts `leaf == MERKLE_ROOT` with an empty proof. The tests explicitly use this accepted case for successful claims against the actual fixed root. They do not pretend it is a member of an undisclosed organizer dataset. No additional leaf hashing, caller binding, or empty-proof restriction has been added because that would change the requested verifier and claim behavior. Downstream prize allocation must not treat a recorded claim alone as evidence of a particular recipient's entitlement.
+**Empty proofs are refused by `claim()`.** With an empty proof, `MerkleProof.verify` reduces to `leaf == MERKLE_ROOT`, and the root is a public constant, so the bare check would let anyone record any index without knowing a leaf (review finding cd8eb53b). `claim()` therefore reverts `InvalidProof()` on an empty proof before verifying. `verifyLeaf()` stays the bare library call the brief specifies, so `verifyLeaf(MERKLE_ROOT, [])` still returns `true`; it is a view and records nothing. Consequence for the organizer: the tree must have at least two leaves (in a one-leaf tree the leaf equals the root and no proof is non-empty, so nobody could claim). The organizer should confirm this before launch.
+
+Successful claims are tested on the shipped runtime with only its 32-byte root literal replaced (via `vm.etch`) by the root of an explicitly synthetic four-leaf tree in OpenZeppelin's sorted-pair keccak encoding (`test/helpers/SyntheticTree.sol`). The fixture test checks the patched code differs from the shipped code only in that literal. The rejection of root-with-empty-proof runs against the unmodified contract and the real root (`test/RootAsLeafRegression.t.sol`). No member of the organizer's dataset is invented. No leaf hashing or caller binding has been added: the brief fixes the leaf as a caller-supplied `bytes32`, and the organizer's encoding is unknown, so a guessed binding would make every genuine proof fail against an immutable root. Downstream prize allocation must not treat a recorded claim alone as evidence of a particular recipient's entitlement: accept a record only when its `leaf` is the organizer's leaf for that claimant.
 
 **Missing input:** the organizer's original leaf dataset, encoding convention, and real nonempty proof fixtures were not supplied. Their consistency with the root has not been verified. This does not block implementing or testing the specified interface. No leaf dataset, proof fixture, deployment address, or transaction was fabricated. The root is fixed and cannot later be replaced.
 
@@ -61,7 +63,7 @@ forge fmt --check
 python3 scripts/export_build.py --check
 ```
 
-The default fuzz count is 512 per fuzz test. Stateful invariants run 128 sequences of 64 calls with unexpected reverts treated as failures. Tests cover boundary timestamps, constructor independence, error precedence, events and records, bitmap isolation and maximum index, invalid proofs, nonpayable claims, funding, sweep permissions and timing, recipient rejection/retry, and reentry by a caller that actually has owner authority. Invariants track permanent records and native-balance conservation across claims, time advancement, deposits and sweeps.
+The default fuzz count is 512 per fuzz test. Stateful invariants run 128 sequences of 64 calls with unexpected reverts treated as failures. Tests cover boundary timestamps, constructor independence, error precedence, events and records, bitmap isolation and maximum index, genuine and invalid proofs on a synthetic tree, refusal of the public root with an empty proof, nonpayable claims, funding, sweep permissions and timing, recipient rejection/retry, and reentry by a caller that actually has owner authority. Invariants track permanent records and native-balance conservation across claims, time advancement, deposits and sweeps.
 
 See [VALIDATION.md](docs/VALIDATION.md) for the recorded results and [SECURITY.md](docs/SECURITY.md) for review scope and remaining responsibilities. Tests do not constitute an independent audit.
 
@@ -76,7 +78,7 @@ forge build
 python3 scripts/export_build.py
 ```
 
-These are build outputs for the authorized launch service. No deployment, broadcast, signing, wallet access, factory call, or explorer verification was performed in this assignment. `deploymentAddress` and `deploymentTransactionHash` are explicitly `null`; the confirmed values belong to the launch service's deployment record. This project intentionally does not create `launch.json`, which belongs to the later manifest step.
+These are build outputs for the authorized launch service. No deployment, broadcast, signing, wallet access, factory call, or explorer verification was performed in this assignment. `deploymentAddress` and `deploymentTransactionHash` are explicitly `null`; the confirmed values belong to the launch service's deployment record. `launch.json` belongs to the later manifest step, not to this build.
 
 The launch service must deploy the creation bytecode on Sepolia with zero arguments and zero ETH, verify the deployed runtime against the handoff, check the constant getters and fixed owner, publish the confirmed address and transaction, and verify source with the exact compiler/settings. Nothing needs configuring or initializing after launch. Deployment before unlock is an operational responsibility, not a constructor restriction.
 

@@ -89,11 +89,16 @@ contract TimeLockMerkleDropH03 is ReentrancyGuard {
     }
 
     /// @notice Records msg.sender against an unused index during the half-open claim window.
-    /// @dev Error precedence is time, duplicate index, then proof. No external calls or payments.
+    /// @dev Error precedence is time, duplicate index, then proof (an empty proof is always invalid).
+    ///      No external calls or payments.
     function claim(uint256 index, bytes32 leaf, bytes32[] calldata proof) external {
         if (block.timestamp < UNLOCK_AT) revert NotYetUnlocked();
         if (block.timestamp >= EXPIRES_AT) revert DropExpired();
         if (isClaimed(index)) revert AlreadyClaimed();
+        // An empty proof would reduce verification to `leaf == MERKLE_ROOT`, a public constant, letting
+        // anyone record any index without knowing a leaf. A claim must show membership with a non-empty
+        // proof. verifyLeaf() keeps the bare library semantics, as specified.
+        if (proof.length == 0) revert InvalidProof();
         if (!MerkleProof.verify(proof, MERKLE_ROOT, leaf)) revert InvalidProof();
 
         // The fixed claim window is wholly within uint64, so this conversion cannot truncate.

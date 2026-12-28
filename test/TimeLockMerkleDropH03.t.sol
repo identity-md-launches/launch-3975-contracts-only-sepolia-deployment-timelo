@@ -12,7 +12,9 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
         assertEq(drop.UNLOCK_AT(), UNLOCK);
         assertEq(drop.EXPIRES_AT(), EXPIRY);
         assertEq(drop.EXPIRES_AT() - drop.UNLOCK_AT(), 86_400);
-        assertEq(drop.MERKLE_ROOT(), ROOT);
+        assertEq(shipped.MERKLE_ROOT(), ROOT);
+        assertEq(shipped.symbol(), "TLMD03");
+        assertEq(shipped.owner(), OWNER);
         assertEq(drop.owner(), OWNER);
         _assertUnclaimed(0);
         _assertUnclaimed(type(uint256).max);
@@ -67,19 +69,19 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
     function test_claimSucceedsAtUnlockAndEmitsExactEvent() public {
         vm.warp(UNLOCK);
         vm.expectEmit(true, true, true, true, address(drop));
-        emit DropClaimed(3, 255, alice, ROOT, uint64(UNLOCK));
+        emit DropClaimed(3, 255, alice, _leafFor(255), uint64(UNLOCK));
         _claimAs(alice, 255);
         assertTrue(drop.isClaimed(255));
-        _assertRecord(255, alice, ROOT, uint64(UNLOCK));
+        _assertRecord(255, alice, _leafFor(255), uint64(UNLOCK));
     }
 
     function test_claimSucceedsAtExpiryMinusOne() public {
         vm.warp(EXPIRY - 1);
         vm.expectEmit(true, true, true, true, address(drop));
-        emit DropClaimed(3, 256, bob, ROOT, uint64(EXPIRY - 1));
+        emit DropClaimed(3, 256, bob, _leafFor(256), uint64(EXPIRY - 1));
         _claimAs(bob, 256);
         assertTrue(drop.isClaimed(256));
-        _assertRecord(256, bob, ROOT, uint64(EXPIRY - 1));
+        _assertRecord(256, bob, _leafFor(256), uint64(EXPIRY - 1));
     }
 
     function test_claimRevertsAtExpiry() public {
@@ -95,7 +97,7 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
         vm.warp(timestamp);
         _claimAs(claimant, index);
         assertTrue(drop.isClaimed(index));
-        _assertRecord(index, claimant, ROOT, uint64(timestamp));
+        _assertRecord(index, claimant, _leafFor(index), uint64(timestamp));
         assertEq(drop.totalSupply(), 0);
         _assertUnclaimed(index ^ 1);
     }
@@ -120,7 +122,7 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
         vm.warp(UNLOCK + 10);
         vm.expectRevert(TimeLockMerkleDropH03.AlreadyClaimed.selector);
         _claimAs(bob, 7);
-        _assertRecord(7, alice, ROOT, uint64(UNLOCK));
+        _assertRecord(7, alice, _leafFor(7), uint64(UNLOCK));
     }
 
     function test_errorPrecedenceTimeThenDuplicateThenProof() public {
@@ -136,7 +138,7 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
         vm.warp(EXPIRY);
         vm.expectRevert(TimeLockMerkleDropH03.DropExpired.selector);
         drop.claim(7, bytes32(0), _emptyProof());
-        _assertRecord(7, alice, ROOT, uint64(UNLOCK));
+        _assertRecord(7, alice, _leafFor(7), uint64(UNLOCK));
     }
 
     function test_invalidProofLeavesNoRecordBitmapOrEvent() public {
@@ -152,32 +154,71 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
 
     function test_nonemptyInvalidProofIsRejected() public {
         vm.warp(UNLOCK);
-        bytes32[] memory proof = new bytes32[](1);
+        bytes32[] memory proof = _proofFor(1);
         proof[0] = keccak256("explicitly synthetic invalid proof sibling");
-        assertFalse(drop.verifyLeaf(ROOT, proof));
+        assertFalse(drop.verifyLeaf(_leafFor(1), proof));
         vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
-        drop.claim(1, ROOT, proof);
+        drop.claim(1, _leafFor(1), proof);
+        _assertUnclaimed(1);
+
+        // A genuine leaf paired with another leaf's proof is rejected too.
+        assertFalse(drop.verifyLeaf(_leafFor(1), _proofFor(2)));
+        vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
+        drop.claim(1, _leafFor(1), _proofFor(2));
         _assertUnclaimed(1);
     }
 
-    function testFuzz_emptyProofRejectsEveryOtherLeaf(bytes32 leaf, uint256 index) public {
-        vm.assume(leaf != ROOT);
+    function testFuzz_emptyProofIsRejectedForEveryLeaf(bytes32 leaf, uint256 index) public {
         vm.warp(UNLOCK);
-        assertFalse(drop.verifyLeaf(leaf, _emptyProof()));
+        // verifyLeaf keeps the bare library semantics: with no proof it only accepts the root itself.
+        assertEq(drop.verifyLeaf(leaf, _emptyProof()), leaf == _treeRoot());
         vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
         drop.claim(index, leaf, _emptyProof());
         _assertUnclaimed(index);
+
+        // The root itself, the one value an empty proof verifies, is refused by claim().
+        vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
+        drop.claim(index, _treeRoot(), _emptyProof());
+        _assertUnclaimed(index);
+    }
+
+    function testFuzz_wrongProofRejected(bytes32 leaf, bytes32 sibling, uint256 index) public {
+        vm.assume(
+            leaf != _treeLeaf(0) && leaf != _treeLeaf(1) && leaf != _treeLeaf(2) && leaf != _treeLeaf(3)
+        );
+        vm.assume(leaf != _treeNode(0) && leaf != _treeNode(1));
+        vm.warp(UNLOCK);
+        bytes32[] memory proof = _proofFor(index);
+        assertFalse(drop.verifyLeaf(leaf, proof));
+        vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
+        drop.claim(index, leaf, proof);
+
+        proof = new bytes32[](1);
+        proof[0] = sibling;
+        vm.assume(!drop.verifyLeaf(leaf, proof));
+        vm.expectRevert(TimeLockMerkleDropH03.InvalidProof.selector);
+        drop.claim(index, leaf, proof);
+        _assertUnclaimed(index);
+    }
+
+    function test_everySyntheticLeafVerifiesAndClaims() public {
+        vm.warp(UNLOCK);
+        for (uint256 i; i < 4; ++i) {
+            assertTrue(drop.verifyLeaf(_treeLeaf(i), _proofFor(i)));
+            _claimAs(alice, i);
+            _assertRecord(i, alice, _treeLeaf(i), uint64(UNLOCK));
+        }
     }
 
     function test_verificationDoesNotDependOnTimeOrClaimStatus() public {
-        assertTrue(drop.verifyLeaf(ROOT, _emptyProof()));
+        assertTrue(drop.verifyLeaf(_leafFor(3), _proofFor(3)));
         vm.warp(UNLOCK);
         _claimAs(alice, 3);
-        assertTrue(drop.verifyLeaf(ROOT, _emptyProof()));
+        assertTrue(drop.verifyLeaf(_leafFor(3), _proofFor(3)));
         vm.warp(EXPIRY);
-        assertTrue(drop.verifyLeaf(ROOT, _emptyProof()));
-        assertFalse(drop.verifyLeaf(bytes32(0), _emptyProof()));
-        _assertRecord(3, alice, ROOT, uint64(UNLOCK));
+        assertTrue(drop.verifyLeaf(_leafFor(3), _proofFor(3)));
+        assertFalse(drop.verifyLeaf(bytes32(0), _proofFor(3)));
+        _assertRecord(3, alice, _leafFor(3), uint64(UNLOCK));
     }
 
     function test_bitmapWordBoundariesAndMaximumIndex() public {
@@ -189,7 +230,7 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
         }
         for (uint256 i; i < indices.length; ++i) {
             assertTrue(drop.isClaimed(indices[i]));
-            _assertRecord(indices[i], alice, ROOT, uint64(UNLOCK));
+            _assertRecord(indices[i], alice, _leafFor(indices[i]), uint64(UNLOCK));
         }
         _assertUnclaimed(253);
         _assertUnclaimed(258);
@@ -219,16 +260,20 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
         _claimAs(bob, other);
         assertTrue(drop.isClaimed(index));
         assertTrue(drop.isClaimed(other));
-        _assertRecord(index, alice, ROOT, uint64(UNLOCK));
-        _assertRecord(other, bob, ROOT, uint64(UNLOCK));
+        _assertRecord(index, alice, _leafFor(index), uint64(UNLOCK));
+        _assertRecord(other, bob, _leafFor(other), uint64(UNLOCK));
     }
 
+    /// @dev Documents the specified interface: the leaf is verified as supplied and is bound to neither
+    ///      the caller nor the index (see README "Claim semantics"). Entitlement is checked off chain.
     function test_suppliedLeafIsNotBoundToCallerOrIndex() public {
         vm.warp(UNLOCK);
-        _claimAs(alice, 3);
-        _claimAs(bob, 1000);
-        _assertRecord(3, alice, ROOT, uint64(UNLOCK));
-        _assertRecord(1000, bob, ROOT, uint64(UNLOCK));
+        vm.prank(alice);
+        drop.claim(3, _treeLeaf(0), _proofFor(0));
+        vm.prank(bob);
+        drop.claim(1000, _treeLeaf(0), _proofFor(0));
+        _assertRecord(3, alice, _treeLeaf(0), uint64(UNLOCK));
+        _assertRecord(1000, bob, _treeLeaf(0), uint64(UNLOCK));
     }
 
     function test_claimHasNoPaymentOrTokenEffect() public {
@@ -242,7 +287,7 @@ contract TimeLockMerkleDropH03Test is DropTestBase {
 
         vm.prank(alice);
         (bool success,) = address(drop).call{ value: 1 wei }(
-            abi.encodeCall(TimeLockMerkleDropH03.claim, (4, ROOT, _emptyProof()))
+            abi.encodeCall(TimeLockMerkleDropH03.claim, (4, _leafFor(4), _proofFor(4)))
         );
         assertFalse(success, "claim must be nonpayable");
         _assertUnclaimed(4);
